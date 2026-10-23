@@ -737,7 +737,7 @@
             // 它会收到 {AppID, Code, CodeSign, Mid, Timestamp} 并返回长链信息。
             //
             // 留空 = 不启用（本地自签调试时不需要）
-            AuthorizeServer: "",
+            AuthorizeServer: "https://1515049523-kctlsuchg7.ap-guangzhou.tencentscf.com/api/authorize",
             // 同一秒内同一个人发的一模一样的内容，算重复，直接忽略
             // 弹幕重连时偶尔会重放，开平长链没有原生去重
             DuplicateWindowMs: 1000,

@@ -517,9 +517,25 @@
         }
 
         /* ================= SC 行 ================= */
-        /* 外观与普通弹幕完全一致，唯一区别就是文本颜色 */
+        /* 外观与普通弹幕完全一致，唯一区别就是文本颜色。
+           实际颜色由 JS 按金额分档写入行内样式（见 DG_ScColor），
+           这里的 #FF5C5C 只是兜底。 */
         .DG_SC .DG_Text {
             color: #FF5C5C;
+        }
+
+        /* SC 金额标签（DG_Config.ShowRMB = true 时才出现） */
+        .DG_RMB {
+            flex: 0 0 auto;
+            font-size: .62em;
+            font-weight: 700;
+            color: #2A1B10;
+            background: #FFE58A;
+            border-radius: 999px;
+            padding: .1em .5em;
+            line-height: 1.5;
+            /* 别继承上面那堆 text-shadow */
+            text-shadow: none;
         }
 
         /* 设置页提示（plug_env=1 且还没开播时用得上） */
@@ -743,6 +759,32 @@
             DuplicateWindowMs: 1000,
             // 消息正文里如果出现分号或竖线，是否拆成多行显示
             SplitMultiLine: false,
+
+            /* ---------- SC 的排序与配色 ---------- */
+
+            // SC 是否按金额从高到低排列
+            //   true  → 金额高的永远在上面（同金额时新的在上面）
+            //   false → 按时间倒序，最新的在上面
+            ScSortByAmount: true,
+
+            // SC 文字颜色分档。按顺序匹配，第一个满足"金额 >= Min"的生效。
+            // 必须从大到小排列，否则小档位会先命中。
+            //
+            // 档位按 B站 SC 的实际面额设计：30 / 50 / 100 / 500 / 1000 / 2000
+            // 最后一档 Min:0 是兜底 —— 任何金额（包括 2 元这种少见面额、
+            // 或字段缺失导致的 0）都能拿到颜色，不会出现某条 SC 没上色。
+            ScColorTiers: [
+                { Min: 2000, Color: "#FFD700" },  // 2000+  金色
+                { Min: 1000, Color: "#FF4D4D" },  // 1000+  正红
+                { Min: 500, Color: "#FF9F1A" },  // 500+   橙色
+                { Min: 100, Color: "#C77DFF" },  // 100+   紫色
+                { Min: 50, Color: "#4CC9F0" },  // 50+    青色
+                { Min: 30, Color: "#FF8A8A" },  // 30+    浅红（最常见的一档）
+                { Min: 0, Color: "#9AA0A6" },  // 其余   灰色（低于30的少见面额）
+            ],
+
+            // 是否在 SC 行尾显示金额标签（如 ￥30）
+            ShowRMB: false,
 
             /* ---------- 面板外观 ---------- */
 
@@ -1198,6 +1240,8 @@
                         uid: Line.dataset.uid || "",
                         isSC: !!IsSC,
                         msgID: Line.dataset.msgId || "",
+                        // 金额也要存：恢复时按金额排序插回去
+                        rmb: Number(Line.dataset.rmb || 0),
                     };
                 });
             };
@@ -1254,18 +1298,19 @@
                 Count += 1;
             });
 
-            // 再恢复 SC：它们是 prepend，所以必须"倒着插"
-            // 才能让最终顺序和保存时一致
-            (Payload.sc || []).slice().reverse().forEach((Item) => {
+            // 再恢复 SC：统一走 DG_InsertSC，
+            // 这样无论"按金额排序"还是"最新在前"，恢复后的顺序都和刷新前一致
+            (Payload.sc || []).forEach((Item) => {
                 if (!Item || !Item.text) return;
                 const Line = DG_BuildLine({
                     uid: Item.uid,
                     uname: Item.uname,
                     text: Item.text,
                     isSC: true,
+                    rmb: Number(Item.rmb || 0),
                     msgID: Item.msgID,
                 });
-                DG_Dom.SCZone.prepend(Line);
+                DG_InsertSC(Line, Number(Item.rmb || 0));
                 Count += 1;
             });
 
@@ -1796,7 +1841,21 @@
                 if (Idx > 0) TextEl.appendChild(document.createElement("br"));
                 TextEl.appendChild(document.createTextNode(Seg));
             });
+
+            // SC 按金额分档上色（普通弹幕用 CSS 里定的绿色）
+            if (Opt.isSC) {
+                TextEl.style.color = DG_ScColor(Opt.rmb);
+            }
+
             Line.appendChild(TextEl);
+
+            // SC 金额标签（可选，默认关闭）
+            if (Opt.isSC && DG_Config.ShowRMB) {
+                const RmbEl = document.createElement("span");
+                RmbEl.className = "DG_RMB";
+                RmbEl.textContent = "￥" + (Number(Opt.rmb) || 0);
+                Line.appendChild(RmbEl);
+            }
 
             // 昵称部分：开启序号模式时就不显示" - 昵称"了，
             // 因为那种列表形态本来就是纯编号的，人名会显得杂乱
@@ -1876,7 +1935,75 @@
 
 
         /* ---------------------------------------------------------------------------
-         * 【SC】插到顶部最前面（prepend），最新的永远在最上面
+         * 【工具】按金额分档取颜色
+         * - 按 ScColorTiers 的顺序匹配，第一个"金额 >= Min"的生效
+         * - 所以配置里必须从大到小排
+         * -------------------------------------------------------------------------*/
+        function DG_ScColor(Rmb) {
+            const V = Number(Rmb) || 0;
+            const Tiers = DG_Config.ScColorTiers || [];
+            for (let I = 0; I < Tiers.length; I++) {
+                if (V >= Number(Tiers[I].Min)) return Tiers[I].Color;
+            }
+            return "#FF5C5C";
+        }
+
+        /**
+         * 【工具】把 SC 行插到正确位置
+         *
+         * ScSortByAmount = true：
+         *   按金额从高到低排，同金额时新的在上面。
+         *   做法是从上往下找到第一个"金额 <= 自己"的行，插到它前面。
+         *   （用 <= 而不是 <，会让同金额的新行排在同金额旧行之上）
+         *
+         * ScSortByAmount = false：
+         *   保持原来的行为，prepend 到最顶上（最新的在上面）
+         */
+        function DG_InsertSC(Line, Rmb) {
+            const Zone = DG_Dom.SCZone;
+            if (!Zone) return;
+
+            const V = Number(Rmb) || 0;
+            // 读金额要统一从 dataset 取，保证和已有行用的是同一个来源
+            Line.dataset.rmb = String(V);
+
+            if (!DG_Config.ScSortByAmount) {
+                Zone.prepend(Line);
+                return;
+            }
+
+            let Ref = null;
+            for (let I = 0; I < Zone.children.length; I++) {
+                const El = Zone.children[I];
+                const Other = Number(El.dataset.rmb || 0);
+                if (Other <= V) { Ref = El; break; }
+            }
+            // Ref 为 null 时 insertBefore 等价于追加到末尾
+            Zone.insertBefore(Line, Ref);
+        }
+
+
+        /* ---------------------------------------------------------------------------
+         * 【工具】从 SC 事件里取金额
+         *
+         * 为什么要兼容多个字段名：
+         *   样本数据里是 rmb:30，但 B站 不同版本/不同事件里
+         *   也可能用 price 表示金额。拿不到就退回 0，
+         *   至少还能落到兜底颜色，不会变成无色。
+         * -------------------------------------------------------------------------*/
+        function DG_ScRmb(Data) {
+            if (!Data) return 0;
+            const Candidates = [Data.rmb, Data.price, Data.amount];
+            for (const V of Candidates) {
+                const N = Number(V);
+                if (isFinite(N) && N > 0) return N;
+            }
+            return 0;
+        }
+
+
+        /* ---------------------------------------------------------------------------
+         * 【SC】按金额插入（ScSortByAmount 开启时高的在上）
          * -------------------------------------------------------------------------*/
         function DG_AddSC(Data) {
             const Hit = DG_Match(Data.message);
@@ -1884,18 +2011,21 @@
 
             if (DG_IsDuplicate(Data.uid + "|" + Data.message)) return;
 
+            const Rmb = DG_ScRmb(Data);
+
             const Line = DG_BuildLine({
                 uid: Data.uid,
                 uname: Data.uname,
                 text: Hit.Text,
                 isSC: true,
+                rmb: Rmb,
                 msgID: Data.msg_id
             });
 
             DG_Track(Line, Data.msg_id);
 
-            // 关键：prepend，插到最顶上
-            DG_Dom.SCZone.prepend(Line);
+            // 关键：按金额排序插入
+            DG_InsertSC(Line, Rmb);
 
             // SC区也限个长度，防止越堆越长
             while (DG_Dom.SCZone.childElementCount > DG_Config.MaxSC) {

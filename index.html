@@ -694,6 +694,22 @@
 
 
         /* ---------------------------------------------------------------------------
+         * 【版本号】
+         *
+         * 为什么需要它：
+         *   插件有"源码"和"生成的 index.html"两份，很容易出现
+         *   "以为上传了新版，其实线上还是旧版"的情况，
+         *   然后花大量时间去查一个根本不存在的 bug。
+         *
+         * 用法：
+         *   - 每次改动功能后，把日期后缀 +1
+         *   - 控制台会打印这个版本号，设置页的探针里也会显示
+         *   - 线上文件也可以直接搜索这个字符串来确认
+         * -------------------------------------------------------------------------*/
+        const DG_VERSION = "2026-11-30.1";
+
+
+        /* ---------------------------------------------------------------------------
          * 【配置区】按需要改这里就够了
          * -------------------------------------------------------------------------*/
         const DG_Config = {
@@ -1334,6 +1350,10 @@
             const Settings = document.getElementById("DG_Settings");
             const Entry = document.getElementById("DG_SettingEntry");
 
+            // 版本号放在最前面打印：一眼就能确认线上跑的是哪一版
+            console.log("%c[点怪插件] 版本 " + DG_VERSION,
+                "background:#FF6699;color:#fff;padding:2px 6px;border-radius:3px");
+
             if (DG_IsSettingPage) {
                 if (Root) Root.style.display = "none";
                 if (Entry) Entry.style.display = "none";  // 设置页不需要再指向自己
@@ -1385,6 +1405,7 @@
             const W = window.innerWidth;
             const H = window.innerHeight;
 
+            Lines.push("插件版本   : " + DG_VERSION);
             Lines.push("运行模式   : " + (DG_IsSettingPage ? "设置页 (plug_env=1)" : "显示页 (plug_env=0)"));
             Lines.push("plug_env   : " + (DG_UrlParams.get("plug_env") ?? "(未传)"));
             Lines.push("iframe尺寸 : " + W + " × " + H);
@@ -1426,6 +1447,7 @@
             const Code = Get("CODE");
             const Lines = [];
 
+            Lines.push("插件版本 : " + DG_VERSION);
             Lines.push("运行模式 : " + (DG_IsSettingPage ? "设置页" : "显示页"));
             Lines.push("iframe   : " + window.innerWidth + " × " + window.innerHeight);
             Lines.push("参数个数 : " + [...DG_UrlParams].length);

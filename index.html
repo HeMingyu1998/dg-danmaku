@@ -2165,9 +2165,42 @@
          * ==========================================================================*/
         if (!DG_IsSettingPage) {
 
+        /**
+         * 运行统计
+         *
+         * 为什么要显示这个：
+         *   本插件只显示"点怪"开头的弹幕，所以直播间没人发这类内容时，
+         *   画面就是一个空框 —— 看的人（尤其是审核员）无法区分
+         *   "没数据" 和 "插件坏了"。
+         *
+         *   把"收了多少条、命中多少条"显示出来，
+         *   就能证明插件确实连着、确实在工作。
+         *   一旦出现第一条"点怪"内容，这行提示会自动隐藏，不干扰直播。
+         */
+        let DG_StatTotal = 0;   // 收到的普通弹幕总数
+        let DG_StatHit = 0;     // 其中以"点怪"开头的
+        let DG_StatConnectedRoom = "";
+
+        function DG_RefreshStatTip() {
+            const Tip = document.getElementById("DG_Tip");
+            if (!Tip) return;
+            // 已经有内容了就不打扰
+            if (Tip.style.display === "none") return;
+            // 不要覆盖错误提示（错误是红色、以 ⚠ 开头）
+            if (Tip.textContent && Tip.textContent.indexOf("⚠") === 0) return;
+
+            const Room = DG_StatConnectedRoom ? "直播间 " + DG_StatConnectedRoom : "直播间";
+            Tip.textContent = `已连接${Room} · 收到 ${DG_StatTotal} 条弹幕，` +
+                `其中「点怪」${DG_StatHit} 条`;
+            Tip.style.color = "#FFFFFF";
+        }
+
         // 新弹幕
         BiLive_PlayWithMeJS.NewDanmaku = (Data) => {
             // Data 就是 OpenLive 的 data 对象，字段：msg / uid / uname / uface / msg_id ...
+            DG_StatTotal += 1;
+            if (DG_Match(Data.msg)) DG_StatHit += 1;
+            DG_RefreshStatTip();
             DG_AddDanmaku(Data);
         };
 
@@ -2184,10 +2217,12 @@
 
         // 开平长链连接成功
         BiLive_PlayWithMeJS.AppStarted = (Data) => {
-            console.log("[点怪插件] 开平长链已建立，开始监听直播间：" + Data.data.anchor_info.room_id);
-            if (DG_Dom.Tip) {
-                DG_Dom.Tip.textContent = "已连接到直播间 " + Data.data.anchor_info.room_id + "，等待“点怪”弹幕…";
-            }
+            const Room = Data && Data.data && Data.data.anchor_info
+                ? Data.data.anchor_info.room_id : "";
+            DG_StatConnectedRoom = Room ? String(Room) : "";
+            console.log("[点怪插件] 开平长链已建立，开始监听直播间：" + Room);
+            // 用统计文案代替原来那句静态提示，能自证"确实在收数据"
+            DG_RefreshStatTip();
         };
 
         // 掉线提示
@@ -2213,6 +2248,76 @@
          * 如果你已经把SDK第599行改成了 DelSC，那这段可以直接删掉。
          * -------------------------------------------------------------------------*/
         BiLive_PlayWithMeJS.SCDel = (Data) => BiLive_PlayWithMeJS.DelSC(Data);
+
+
+        /**
+         * 把致命错误显示在提示条上（并且强制可见）
+         * - 用普通文字而不是弹窗，避免干扰直播画面
+         * - 颜色标红，让问题一眼可见
+         * - 必须定义在上面那个 IIFE 之前（它会被立即调用）
+         */
+        function DG_ShowFatal(Text) {
+            console.warn("[点怪插件] " + Text);
+            const Tip = document.getElementById("DG_Tip");
+            if (!Tip) return;
+            Tip.style.display = "";
+            Tip.textContent = "⚠ " + Text;
+            Tip.style.color = "#FF6B6B";
+            Tip.style.opacity = "1";
+        }
+
+
+        /* ---------------------------------------------------------------------------
+         * 【补丁】把 AppStart 的失败原因显示到画面上
+         *
+         * 问题：SDK 在 AppStart 失败时，会把错误信息伪装成一条假弹幕
+         *   BiLive_PlayWithMeJS.Test({ cmd:"LIVE_OPEN_PLATFORM_DM", data:{ msg:"PlayWithMe：签名失败，xxx" } })
+         * 而我们的插件只放行"点怪"开头的弹幕 —— 这条错误就被过滤器丢掉了，
+         * 屏幕上什么都不显示。
+         *
+         * 后果：插件明明连不上，界面却停在一句模糊的提示上，
+         *       看的人（包括审核员）无法判断是"没数据"还是"坏了"。
+         *
+         * 这里包一层 AfterAppStart：先看返回码，失败就把原因直接写到提示条上。
+         * -------------------------------------------------------------------------*/
+        (function () {
+            const OrigAfter = BiLive_PlayWithMeJS.AfterAppStart;
+
+            BiLive_PlayWithMeJS.AfterAppStart = function () {
+                try {
+                    const R = BiLive_PlayWithMeJS.AppStartResponse;
+
+                    if (!R) {
+                        DG_ShowFatal("授权请求没有返回结果（可能是网络问题或被浏览器拦截）");
+                    } else if (R.code !== 0) {
+                        // 已知错误码翻译成人话，方便远程判断
+                        const Hints = {
+                            "-412": "请求被B站风控拦截",
+                            "4001": "请求参数错误或身份码无效",
+                            "4002": "签名无效（服务端密钥可能配置错误）",
+                            "4003": "AccessKey 无效",
+                            "5004": "房间白名单限制",
+                            "5011": "应用未上架，只允许开发者自己的直播间连接",
+                            "7000": "项目未找到或已结束",
+                            "7003": "项目已关闭",
+                        };
+                        const Hint = Hints[String(R.code)] || "";
+                        DG_ShowFatal(`授权失败 [${R.code}] ${Hint}` +
+                            (R.message && R.message !== "0" ? `｜${R.message}` : ""));
+                    } else {
+                        console.log("[点怪插件] 授权成功，等待长链连接…");
+                        DG_SetTip("授权成功，正在连接直播间弹幕…");
+                    }
+                } catch (E) {
+                    console.warn("[点怪插件] AfterAppStart 检查出错", E);
+                }
+
+                // 继续执行 SDK 原本的逻辑
+                if (typeof OrigAfter === "function") {
+                    return OrigAfter.apply(this, arguments);
+                }
+            };
+        })();
 
         } // ← 显示页专用事件绑定区结束
 

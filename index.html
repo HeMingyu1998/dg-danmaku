@@ -729,7 +729,7 @@
          *   - 控制台会打印这个版本号，设置页的探针里也会显示
          *   - 线上文件也可以直接搜索这个字符串来确认
          * -------------------------------------------------------------------------*/
-        const DG_VERSION = "2026-11-30.2";
+        const DG_VERSION = "2026-11-30.3";
 
 
         /* ---------------------------------------------------------------------------
@@ -738,6 +738,12 @@
         const DG_Config = {
             // 触发前缀，不区分前后空格（" 点怪 x  " 也能匹配）
             Prefix: "点怪",
+
+            // 是否在控制台打印每条弹幕的匹配过程
+            //   排查"收到弹幕但不显示"时打开，能看到原文和前缀是否对得上
+            //   稳定后可以改成 false 减少日志
+            DebugMatch: true,
+
             // 显示时是否保留“点怪”两个字
             //   true  → “12345 - 点怪 打个大怪”
             //   false → “12345 - 打个大怪”      （正文为空时仍会显示“点怪”）
@@ -2374,7 +2380,20 @@
         BiLive_PlayWithMeJS.NewDanmaku = (Data) => {
             // Data 就是 OpenLive 的 data 对象，字段：msg / uid / uname / uface / msg_id ...
             DG_StatTotal += 1;
-            if (DG_Match(Data.msg)) DG_StatHit += 1;
+
+            const Hit = DG_Match(Data.msg);
+            if (Hit) DG_StatHit += 1;
+
+            // 调试输出：把"实际收到的文本"和"配置的前缀"都打出来。
+            // 出现"收到弹幕但不显示"时，看这一行就能立刻定位
+            // 是文本不对、还是前缀配置不对、还是匹配逻辑有问题。
+            if (DG_Config.DebugMatch) {
+                console.log("[点怪插件][匹配调试]",
+                    "原文=" + JSON.stringify(Data.msg),
+                    "前缀=" + JSON.stringify(DG_Config.Prefix),
+                    "命中=" + (Hit ? "是" : "否"));
+            }
+
             DG_RefreshStatTip();
             DG_AddDanmaku(Data);
         };

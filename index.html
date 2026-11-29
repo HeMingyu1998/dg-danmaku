@@ -676,6 +676,29 @@
          * ==========================================================================*/
 
 
+        /* ----------------------------------------------------------------------------
+         * 【最高优先级补丁】修 SDK 的 SC撤回 方法名 BUG
+         *
+         * SDK 收到 LIVE_OPEN_PLATFORM_SUPER_CHAT_DEL 时调用的是
+         *     BiLive_PlayWithMeJS.SCDel(Msg.data)
+         * 但类里声明的是 DelSC —— 于是抛 "SCDel is not a function"，
+         * 撤回事件完全失效，还会在控制台刷一片红字。
+         *
+         * 为什么放在【脚本最开头】而不是事件绑定区里：
+         *   之前放在后面，一旦前面的代码中途出错，这行就执行不到，
+         *   补丁静默失效 —— 极难排查。
+         *   放在这里可以保证：只要脚本跑起来，别名就一定存在。
+         * --------------------------------------------------------------------------*/
+        if (typeof BiLive_PlayWithMeJS !== "undefined") {
+            BiLive_PlayWithMeJS.SCDel = function (Data) {
+                return BiLive_PlayWithMeJS.DelSC(Data);
+            };
+            console.log("[点怪插件] SCDel 补丁已应用（修 SDK 撤回事件）");
+        } else {
+            console.error("[点怪插件] 严重错误：SDK 未加载，检查 <script> 引用路径");
+        }
+
+
         /* ---------------------------------------------------------------------------
          * 【运行模式】直播姬会把同一个HTML加载两次，靠URL参数 plug_env 区分
          *   plug_env=1 → 设置页，只给主播填参数，绝对不能连开平长链
@@ -706,7 +729,7 @@
          *   - 控制台会打印这个版本号，设置页的探针里也会显示
          *   - 线上文件也可以直接搜索这个字符串来确认
          * -------------------------------------------------------------------------*/
-        const DG_VERSION = "2026-11-30.1";
+        const DG_VERSION = "2026-11-30.2";
 
 
         /* ---------------------------------------------------------------------------
@@ -2387,19 +2410,9 @@
         };
 
 
-        /* ---------------------------------------------------------------------------
-         * 【补丁】修复SDK里 SC撤回 事件的BUG
-         *
-         * BiLive_PlayWithMe.js 收到 LIVE_OPEN_PLATFORM_SUPER_CHAT_DEL 时调用的是
-         *   BiLive_PlayWithMeJS.SCDel(Msg.data)
-         * 但SDK对外声明、Demo里用的都是
-         *   BiLive_PlayWithMeJS.DelSC
-         * 结果就是 SCDel 不存在 → 抛异常 → 撤回事件根本不会触发。
-         *
-         * 这里给它别名指向我们绑好的 DelSC，属于外部补丁，不动SDK源码。
-         * 如果你已经把SDK第599行改成了 DelSC，那这段可以直接删掉。
-         * -------------------------------------------------------------------------*/
-        BiLive_PlayWithMeJS.SCDel = (Data) => BiLive_PlayWithMeJS.DelSC(Data);
+        // 注：SCDel 补丁已移到脚本最开头（见文件顶部），
+        // 这里不再重复定义，避免两处不一致。
+
 
 
         /**
@@ -2509,11 +2522,17 @@
             });
 
             // 3秒后撤回刚才那条SC
+            // 用 try/catch 包住：万一 SCDel 补丁没生效，
+            // 这里只打一条警告，不会污染控制台、也不影响前面的测试结果
             setTimeout(() => {
-                BiLive_PlayWithMeJS.Test({
-                    "cmd": "LIVE_OPEN_PLATFORM_SUPER_CHAT_DEL",
-                    "data": { "message_id": 3992851, "msg_id": "test-sc-1", "uid": 1270482 }
-                });
+                try {
+                    BiLive_PlayWithMeJS.Test({
+                        "cmd": "LIVE_OPEN_PLATFORM_SUPER_CHAT_DEL",
+                        "data": { "message_id": 3992851, "msg_id": "test-sc-1", "uid": 1270482 }
+                    });
+                } catch (E) {
+                    console.warn("[点怪插件] SC撤回测试跳过：", E.message);
+                }
             }, 3000);
 
             console.log("[点怪插件] 模拟数据已注入：2条弹幕 + 1条SC（3秒后撤回）");

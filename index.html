@@ -367,9 +367,14 @@
         }
 
         .DG_Line {
-            display: flex;
-            align-items: baseline;
-            gap: .5em;
+            /* 从 flex 改成普通块级 + 行内文本流。
+               为什么：flex 是"分列"布局，各列宽度互相抢，
+               长昵称会把整行撑变形（之前的排版问题就是这么来的）。
+               改成行内流之后变成"像一句话那样自然排"：
+                 短 → 全部挤在一行
+                 长 → 从断点处自然折行
+               这才是自适应换行想要的效果。 */
+            display: block;
             line-height: 1.45;
             /* 字号由CSS变量控制，设置页可以改。
                默认值写在 #DG_Root 上，这里只负责引用 ——
@@ -381,6 +386,8 @@
             /* 你要的是"整个列表一圈框"，所以这个默认不开。
                开启时由JS加 .DG_LeftBar 类，样式在下面定义 */
             padding-left: 4px;
+            /* 给行尾的关闭按钮留出位置（absolute 定位，不占流） */
+            padding-right: 1.2em;
             /* 上下留白用 em 而不是 px：字号调大时行距跟着变大，
                否则字变大了行还挤在一起 */
             padding-top: .28em;
@@ -403,6 +410,7 @@
             word-break: break-word;
             overflow-wrap: anywhere;
             animation: DG_In .18s ease-out;
+            position: relative;
         }
 
         /* 可选的"每行左侧竖线"（DG_Config.RowLeftBar = true 时由JS加上） */
@@ -482,9 +490,18 @@
             border-color: #FFFFFF;
         }
 
-        /* 用户昵称：SC 和普通弹幕都是白色 */
+        /* 用户昵称 + 前面的"-"分隔符：SC 和普通弹幕都是白色 */
+        /* 关键：display:inline-block
+             - 短昵称 → 自然地跟在正文后面，同一行
+             - 长昵称 → 整个" - 昵称"作为一块，整体落到下一行，
+                        而不是从中间断开成两截
+             - max-width:100% + overflow-wrap → 除非它自己就比容器还宽，
+                        否则内部不折行 */
         .DG_User {
-            flex: 0 0 auto;
+            display: inline-block;
+            max-width: 100%;
+            vertical-align: baseline;
+            overflow-wrap: anywhere;
             color: #FFFFFF;
             font-weight: 700;
             font-size: .82em;
@@ -492,28 +509,29 @@
         }
 
         /* 序号：参考"弹幕列表"样式的 1. 2. 3. */
-        /* 固定宽度 + 右对齐，这样数字位数不同也能对齐成一列 */
         .DG_Index {
-            flex: 0 0 auto;
-            width: 1.8em;
+            display: inline-block;
+            min-width: 1.8em;
             text-align: right;
             color: #FFFFFF;
             font-weight: 700;
             opacity: .75;
         }
 
-        /* 分隔符 */
+        /* 分隔符（放在 .DG_User 内部，跟着昵称一起移动） */
         .DG_Sep {
-            flex: 0 0 auto;
             opacity: .55;
+            /* 和前面的正文拉开距离；后面紧接昵称，留一点点 */
+            margin-left: .5em;
+            margin-right: .25em;
         }
 
         /* 消息正文 */
-        /* 默认绿色 = 普通弹幕；SC 由下面的 .DG_SC .DG_Text 覆盖成红色 */
+        /* 行内显示，随自然文本流折行 */
         .DG_Text {
-            flex: 0 1 auto;
-            min-width: 0;
             color: #4CE86B;
+            word-break: break-word;
+            overflow-wrap: anywhere;
         }
 
         /* ================= SC 行 ================= */
@@ -526,7 +544,8 @@
 
         /* SC 金额标签（DG_Config.ShowRMB = true 时才出现） */
         .DG_RMB {
-            flex: 0 0 auto;
+            display: inline-block;
+            margin-left: .4em;
             font-size: .62em;
             font-weight: 700;
             color: #2A1B10;
@@ -534,6 +553,7 @@
             border-radius: 999px;
             padding: .1em .5em;
             line-height: 1.5;
+            vertical-align: baseline;
             /* 别继承上面那堆 text-shadow */
             text-shadow: none;
         }
@@ -729,7 +749,7 @@
          *   - 控制台会打印这个版本号，设置页的探针里也会显示
          *   - 线上文件也可以直接搜索这个字符串来确认
          * -------------------------------------------------------------------------*/
-        const DG_VERSION = "2026-12-04.1";
+        const DG_VERSION = "2026-12-04.3";
 
 
         /* ---------------------------------------------------------------------------
@@ -1911,17 +1931,28 @@
             // 昵称部分：开启序号模式时就不显示" - 昵称"了，
             // 因为那种列表形态本来就是纯编号的，人名会显得杂乱
             if (!DG_Config.ShowIndex) {
-                // 分隔符
-                const SepEl = document.createElement("span");
-                SepEl.className = "DG_Sep";
-                SepEl.textContent = "-";
-                Line.appendChild(SepEl);
+                // 昵称可能为空（有些事件不带 uname）。
+                // 为空时不要画那个孤零零的"-"，否则会出现
+                //   "12345 - "  这种看着像排版坏了的样子
+                const Uname = String(Opt.uname || "").trim();
 
-                // 用户昵称
-                const UserEl = document.createElement("span");
-                UserEl.className = "DG_User";
-                UserEl.textContent = String(Opt.uname);
-                Line.appendChild(UserEl);
+                if (Uname.length > 0) {
+                    // 关键结构：把"-"放在昵称 span 的【内部】
+                    // 这样" - 昵称"是一个不可分割的行内块，
+                    // 太长时会整体落到下一行，而不是把"-"留在上一行末尾
+                    const UserEl = document.createElement("span");
+                    UserEl.className = "DG_User";
+                    // 完整昵称放到 title，鼠标悬停能看到全名
+                    UserEl.title = Uname;
+
+                    const SepEl = document.createElement("span");
+                    SepEl.className = "DG_Sep";
+                    SepEl.textContent = "-";
+                    UserEl.appendChild(SepEl);
+
+                    UserEl.appendChild(document.createTextNode(Uname));
+                    Line.appendChild(UserEl);
+                }
             }
 
             // 行尾的关闭按钮（鼠标悬停时才可见）
